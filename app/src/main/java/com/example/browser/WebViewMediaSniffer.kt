@@ -9,22 +9,14 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.Collections
 
-/**
- * Production network & DOM media sniffer for WebView.
- *
- * Key capabilities:
- * - Intercepts ALL frames (main page + cross-origin iframes) via WebViewClient.shouldInterceptRequest.
- * - Preserves full HTTP headers (Referer, Origin, User-Agent, exact-URL Cookie) for every captured stream.
- * - Probes extensionless and disguised (.txt, .jpg, etc.) URLs asynchronously via Content-Type and 512-byte
- *   #EXTM3U / <MPD header peek without blocking WebView playback.
- * - Silently filters blob: URLs so real underlying .m3u8/.mpd network streams are captured.
- * - Deduplicates rotating-token URLs while keeping the freshest token/headers for downloading.
- */
 class WebViewMediaSniffer(
     private val hlsParser: HlsPlaylistParser,
     private val scope: CoroutineScope,
     private val getPageTitle: () -> String,
-    private val onMediaUpserted: (CapturedMediaItem, defaultVariantId: String?) -> Unit,
+    private val getPagePoster: () -> String? = { null },
+    private val getPageContextHint: () -> String? = { null },
+    private val onMediaUpserted: (CapturedMediaItem, defaultVariantId: String?, childManifestKeys: Set<String>) -> Unit,
+    private val onSubtitleCaptured: (CapturedSubtitleTrack) -> Unit = {},
     private val onDrmBlocked: (String) -> Unit
 ) {
 
@@ -35,7 +27,6 @@ class WebViewMediaSniffer(
     private val masterVariantCanonicalKeys: MutableSet<String> =
         Collections.synchronizedSet(HashSet<String>())
 
-    // Limit background HEAD/Range probes to keep page & video playback responsive
     private val probeSemaphore = Semaphore(permits = 4)
 
     fun resetForNewPage() {
@@ -44,10 +35,6 @@ class WebViewMediaSniffer(
         masterVariantCanonicalKeys.clear()
     }
 
-    /**
-     * Entry point from WebViewClient.shouldInterceptRequest (fires for main page AND all cross-origin iframes).
-     * Never blocks the Chromium IO thread; dispatches candidate inspection asynchronously.
-     */
     fun onInterceptedRequest(
         request: WebResourceRequest,
         fallbackUserAgent: String,
@@ -58,11 +45,17 @@ class WebViewMediaSniffer(
 
         val reqHeaders = request.requestHeaders.orEmpty()
         val accept = headerIgnoreCase(reqHeaders, "Accept")
+
+        // Capture external .vtt / .srt subtitle requests directly
+        MediaSnifferFilter.detectSubtitleCandidate(url, accept)?.let { subTrack ->
+            onSubtitleCaptured(subTrack)
+            return
+        }
+
         val referer = headerIgnoreCase(reqHeaders, "Referer") ?: fallbackPageUrl
         val origin = headerIgnoreCase(reqHeaders, "Origin")
         val ua = headerIgnoreCase(reqHeaders, "User-Agent") ?: fallbackUserAgent
 
-        // Quick reject obvious static assets, ads, segments, and image tags before scheduling a coroutine
         if (!MediaSnifferFilter.shouldProbeForDisguisedMedia(url, accept)) {
             return
         }
@@ -86,27 +79,48 @@ class WebViewMediaSniffer(
                     it.contains("dash+xml", ignoreCase = true)
             },
             resolutionHint = null,
+            posterHint = null,
+            durationHintSec = 0L,
+            contextHint = null,
             headers = headers,
             allowDisguisedPeek = true
         )
     }
 
-    /**
-     * Entry point from injected JS (all frames MutationObserver / fetch / XHR / PerformanceObserver).
-     */
     fun onJsMediaCandidate(
         rawUrl: String,
         mimeType: String?,
         resolutionHint: String?,
-        headers: HttpHeadersBundle
+        headers: HttpHeadersBundle,
+        posterHint: String? = null,
+        durationHintSec: Long = 0L,
+        contextHint: String? = null
     ) {
+        MediaSnifferFilter.detectSubtitleCandidate(rawUrl, mimeType)?.let { subTrack ->
+            onSubtitleCaptured(subTrack)
+            return
+        }
+
         inspectCandidate(
             rawUrl = rawUrl,
             hintMimeType = mimeType,
             resolutionHint = resolutionHint,
+            posterHint = posterHint,
+            durationHintSec = durationHintSec,
+            contextHint = contextHint,
             headers = headers,
             allowDisguisedPeek = true
         )
+    }
+
+    fun onJsSubtitleCandidate(rawUrl: String, lang: String?, label: String?) {
+        MediaSnifferFilter.detectSubtitleCandidate(
+            rawUrl = rawUrl,
+            explicitLabel = label,
+            explicitLang = lang
+        )?.let { track ->
+            onSubtitleCaptured(track)
+        }
     }
 
     fun onDrmSignal(reason: String? = null) {
@@ -123,12 +137,13 @@ class WebViewMediaSniffer(
         rawUrl: String,
         hintMimeType: String?,
         resolutionHint: String?,
+        posterHint: String?,
+        durationHintSec: Long,
+        contextHint: String?,
         headers: HttpHeadersBundle,
         allowDisguisedPeek: Boolean
     ) {
         val canonicalKey = MediaSnifferFilter.canonicalizeUrl(rawUrl)
-
-        // If already captured earlier, silently refresh live token URL + headers without creating a duplicate
         val quickDecision = MediaSnifferFilter.classifyCandidate(rawUrl, hintMimeType)
         when (quickDecision) {
             is SniffDecision.BlockedDrm -> {
@@ -146,6 +161,9 @@ class WebViewMediaSniffer(
                             format = quickDecision.format,
                             mimeType = quickDecision.mimeType,
                             resolutionHint = resolutionHint,
+                            posterHint = posterHint,
+                            durationHintSec = durationHintSec,
+                            contextHint = contextHint,
                             headers = headers
                         )
                     }
@@ -159,6 +177,9 @@ class WebViewMediaSniffer(
                             knownFormat = quickDecision.format,
                             hintMimeType = quickDecision.mimeType,
                             resolutionHint = resolutionHint,
+                            posterHint = posterHint,
+                            durationHintSec = durationHintSec,
+                            contextHint = contextHint,
                             headers = headers,
                             allowDisguisedPeek = false
                         )
@@ -166,7 +187,6 @@ class WebViewMediaSniffer(
                 }
             }
             SniffDecision.Ignored -> {
-                // Skip blob:, ads, segments, or already-probed extensionless URLs
                 if (!allowDisguisedPeek || !probedCanonicalKeys.add(canonicalKey)) return
                 scope.launch {
                     probeSemaphore.withPermit {
@@ -176,6 +196,9 @@ class WebViewMediaSniffer(
                             knownFormat = null,
                             hintMimeType = hintMimeType,
                             resolutionHint = resolutionHint,
+                            posterHint = posterHint,
+                            durationHintSec = durationHintSec,
+                            contextHint = contextHint,
                             headers = headers,
                             allowDisguisedPeek = true
                         )
@@ -191,6 +214,9 @@ class WebViewMediaSniffer(
         knownFormat: CapturedMediaFormat?,
         hintMimeType: String?,
         resolutionHint: String?,
+        posterHint: String?,
+        durationHintSec: Long,
+        contextHint: String?,
         headers: HttpHeadersBundle,
         allowDisguisedPeek: Boolean
     ) {
@@ -216,7 +242,6 @@ class WebViewMediaSniffer(
             }
             is SniffDecision.Captured -> decision.format
             SniffDecision.Ignored -> {
-                // If probe rejected a tiny direct clip (<100KB), respect the filter
                 if (probe.contentLengthBytes in 1L until MediaSnifferFilter.MIN_MEDIA_BYTES) return
                 knownFormat ?: return
             }
@@ -226,7 +251,11 @@ class WebViewMediaSniffer(
         if (finalCanonical in masterVariantCanonicalKeys) return
 
         val responseMime = MediaSnifferFilter.normalizeMime(probe.contentType) ?: hintMimeType
+        val effectiveContext = contextHint?.takeIf { it.isNotBlank() } ?: getPageContextHint()
+        val effectivePoster = posterHint?.takeIf { it.isNotBlank() } ?: getPagePoster()
         val title = MediaSnifferFilter.deriveTitle(resolvedUrl, getPageTitle())
+        val sourceHost = MediaSnifferFilter.extractSourceHost(resolvedUrl)
+        val sourceHint = MediaSnifferFilter.extractSourceHint(resolvedUrl, effectiveContext)
 
         if (finalFormat == CapturedMediaFormat.HLS) {
             when (val hls = hlsParser.parseHlsMaster(resolvedUrl, headers)) {
@@ -236,18 +265,18 @@ class WebViewMediaSniffer(
                     return
                 }
                 is HlsParseResult.MasterPlaylist -> {
-                    hls.variants.forEach { variant ->
-                        masterVariantCanonicalKeys.add(
-                            MediaSnifferFilter.canonicalizeUrl(variant.streamUrl)
-                        )
+                    val childKeys = buildSet {
+                        hls.variants.forEach { add(MediaSnifferFilter.canonicalizeUrl(it.streamUrl)) }
+                        hls.childManifestUrls.forEach { add(MediaSnifferFilter.canonicalizeUrl(it)) }
                     }
+                    masterVariantCanonicalKeys.addAll(childKeys)
                     capturedCanonicalKeys.add(finalCanonical)
                     val topEstimated = hls.variants.firstOrNull()?.estimatedSizeBytes ?: 0L
-                    debugLog(
+                    val detectedTag = MediaSnifferFilter.inferContentTag(
                         url = resolvedUrl,
-                        contentType = responseMime ?: "application/vnd.apple.mpegurl",
-                        referer = headers.referer,
-                        note = "HLS Master (${hls.variants.size} kalite, süre=${hls.durationSeconds}s, tahmini=${topEstimated}B)"
+                        contextText = effectiveContext,
+                        audioTracks = hls.audioTracks,
+                        subtitleTracks = hls.subtitleTracks
                     )
                     val item = CapturedMediaItem(
                         id = finalCanonical,
@@ -258,21 +287,25 @@ class WebViewMediaSniffer(
                         resolutionLabel = hls.variants.firstOrNull()?.label ?: resolutionHint,
                         contentLengthBytes = if (topEstimated > 0L) topEstimated else -1L,
                         isEstimatedSize = topEstimated > 0L,
-                        durationSeconds = hls.durationSeconds,
+                        durationSeconds = hls.durationSeconds.takeIf { it > 0L } ?: durationHintSec,
                         headers = headers,
-                        hlsVariants = hls.variants
+                        hlsVariants = hls.variants,
+                        audioTracks = hls.audioTracks,
+                        subtitleTracks = hls.subtitleTracks,
+                        sourceHost = sourceHost,
+                        sourceHint = sourceHint,
+                        posterUrl = effectivePoster,
+                        detectedTag = detectedTag
                     )
-                    onMediaUpserted(item, hls.variants.firstOrNull()?.id)
+                    onMediaUpserted(item, hls.variants.firstOrNull()?.id, childKeys)
                     return
                 }
                 is HlsParseResult.MediaPlaylist -> {
                     if (finalCanonical in masterVariantCanonicalKeys) return
                     capturedCanonicalKeys.add(finalCanonical)
-                    debugLog(
+                    val detectedTag = MediaSnifferFilter.inferContentTag(
                         url = resolvedUrl,
-                        contentType = responseMime ?: "application/vnd.apple.mpegurl",
-                        referer = headers.referer,
-                        note = "HLS Media Playlist (süre=${hls.durationSeconds}s, tahmini=${hls.estimatedSizeBytes}B)"
+                        contextText = effectiveContext
                     )
                     val item = CapturedMediaItem(
                         id = finalCanonical,
@@ -283,21 +316,19 @@ class WebViewMediaSniffer(
                         resolutionLabel = resolutionHint,
                         contentLengthBytes = if (hls.estimatedSizeBytes > 0L) hls.estimatedSizeBytes else -1L,
                         isEstimatedSize = hls.estimatedSizeBytes > 0L,
-                        durationSeconds = hls.durationSeconds,
-                        headers = headers
+                        durationSeconds = hls.durationSeconds.takeIf { it > 0L } ?: durationHintSec,
+                        headers = headers,
+                        sourceHost = sourceHost,
+                        sourceHint = sourceHint,
+                        posterUrl = effectivePoster,
+                        detectedTag = detectedTag
                     )
-                    onMediaUpserted(item, null)
+                    onMediaUpserted(item, null, emptySet())
                     return
                 }
                 HlsParseResult.Unavailable -> {
                     if (finalCanonical in masterVariantCanonicalKeys) return
                     capturedCanonicalKeys.add(finalCanonical)
-                    debugLog(
-                        url = resolvedUrl,
-                        contentType = responseMime ?: "application/vnd.apple.mpegurl",
-                        referer = headers.referer,
-                        note = "HLS Media Playlist (fallback)"
-                    )
                     val item = CapturedMediaItem(
                         id = finalCanonical,
                         url = resolvedUrl,
@@ -306,15 +337,58 @@ class WebViewMediaSniffer(
                         mimeType = responseMime ?: "application/vnd.apple.mpegurl",
                         resolutionLabel = resolutionHint,
                         contentLengthBytes = -1L,
-                        headers = headers
+                        durationSeconds = durationHintSec,
+                        headers = headers,
+                        sourceHost = sourceHost,
+                        sourceHint = sourceHint,
+                        posterUrl = effectivePoster,
+                        detectedTag = MediaSnifferFilter.inferContentTag(resolvedUrl, effectiveContext)
                     )
-                    onMediaUpserted(item, null)
+                    onMediaUpserted(item, null, emptySet())
                     return
                 }
             }
         }
 
-        // Direct video file or DASH manifest
+        if (finalFormat == CapturedMediaFormat.DASH) {
+            when (val dash = hlsParser.parseDashManifest(resolvedUrl, headers)) {
+                is HlsParseResult.DrmProtected -> {
+                    onDrmBlocked(dash.reason)
+                    return
+                }
+                is HlsParseResult.MasterPlaylist -> {
+                    capturedCanonicalKeys.add(finalCanonical)
+                    val topEstimated = dash.variants.firstOrNull()?.estimatedSizeBytes ?: 0L
+                    val detectedTag = MediaSnifferFilter.inferContentTag(
+                        url = resolvedUrl,
+                        contextText = effectiveContext,
+                        audioTracks = dash.audioTracks
+                    )
+                    val item = CapturedMediaItem(
+                        id = finalCanonical,
+                        url = resolvedUrl,
+                        title = title,
+                        format = CapturedMediaFormat.DASH,
+                        mimeType = responseMime ?: "application/dash+xml",
+                        resolutionLabel = dash.variants.firstOrNull()?.label ?: resolutionHint,
+                        contentLengthBytes = if (topEstimated > 0L) topEstimated else -1L,
+                        isEstimatedSize = topEstimated > 0L,
+                        durationSeconds = dash.durationSeconds.takeIf { it > 0L } ?: durationHintSec,
+                        headers = headers,
+                        hlsVariants = dash.variants,
+                        audioTracks = dash.audioTracks,
+                        sourceHost = sourceHost,
+                        sourceHint = sourceHint,
+                        posterUrl = effectivePoster,
+                        detectedTag = detectedTag
+                    )
+                    onMediaUpserted(item, dash.variants.firstOrNull()?.id, emptySet())
+                    return
+                }
+                else -> Unit
+            }
+        }
+
         if (finalFormat.isDirectFile &&
             probe.contentLengthBytes in 1L until MediaSnifferFilter.MIN_MEDIA_BYTES
         ) {
@@ -322,12 +396,6 @@ class WebViewMediaSniffer(
         }
 
         capturedCanonicalKeys.add(finalCanonical)
-        debugLog(
-            url = resolvedUrl,
-            contentType = responseMime,
-            referer = headers.referer,
-            note = "Yakalandı (${finalFormat.badge})"
-        )
         val item = CapturedMediaItem(
             id = finalCanonical,
             url = resolvedUrl,
@@ -336,9 +404,14 @@ class WebViewMediaSniffer(
             mimeType = responseMime,
             resolutionLabel = resolutionHint,
             contentLengthBytes = probe.contentLengthBytes,
-            headers = headers
+            durationSeconds = durationHintSec,
+            headers = headers,
+            sourceHost = sourceHost,
+            sourceHint = sourceHint,
+            posterUrl = effectivePoster,
+            detectedTag = MediaSnifferFilter.inferContentTag(resolvedUrl, effectiveContext)
         )
-        onMediaUpserted(item, null)
+        onMediaUpserted(item, null, emptySet())
     }
 
     private fun refreshExistingStreamToken(
@@ -347,9 +420,12 @@ class WebViewMediaSniffer(
         format: CapturedMediaFormat,
         mimeType: String?,
         resolutionHint: String?,
+        posterHint: String?,
+        durationHintSec: Long,
+        contextHint: String?,
         headers: HttpHeadersBundle
     ) {
-        debugLog(freshUrl, mimeType, headers.referer, "Token/başlık güncellendi (tekrar eklenmedi)")
+        val effectiveContext = contextHint?.takeIf { it.isNotBlank() } ?: getPageContextHint()
         onMediaUpserted(
             CapturedMediaItem(
                 id = canonicalKey,
@@ -358,9 +434,15 @@ class WebViewMediaSniffer(
                 format = format,
                 mimeType = mimeType,
                 resolutionLabel = resolutionHint,
-                headers = headers
+                durationSeconds = durationHintSec,
+                headers = headers,
+                sourceHost = MediaSnifferFilter.extractSourceHost(freshUrl),
+                sourceHint = MediaSnifferFilter.extractSourceHint(freshUrl, effectiveContext),
+                posterUrl = posterHint?.takeIf { it.isNotBlank() } ?: getPagePoster(),
+                detectedTag = MediaSnifferFilter.inferContentTag(freshUrl, effectiveContext)
             ),
-            null
+            null,
+            emptySet()
         )
     }
 
@@ -371,11 +453,6 @@ class WebViewMediaSniffer(
 
     companion object {
         private const val TAG = "MediaSniffer"
-
-        /**
-         * Easily toggleable debug flag. When true, logs captured media URLs, Content-Type,
-         * and forwarded Referer header to Logcat. Cookies are NEVER logged.
-         */
         const val DEBUG_SNIFFER: Boolean = false
 
         fun debugLog(url: String, contentType: String?, referer: String?, note: String = "") {

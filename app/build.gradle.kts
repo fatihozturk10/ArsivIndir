@@ -139,6 +139,8 @@ dependencies {
   implementation(libs.youtubedl.library)
   implementation(libs.youtubedl.ffmpeg)
   implementation(libs.androidx.media3.exoplayer)
+  implementation(libs.androidx.media3.exoplayer.hls)
+  implementation(libs.androidx.media3.exoplayer.dash)
   implementation(libs.androidx.media3.ui)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

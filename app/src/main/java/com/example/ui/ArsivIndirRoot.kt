@@ -435,6 +435,8 @@ fun ArsivIndirRoot(
                             onPageFinished = browserViewModel::onPageFinished,
                             onInterceptedRequest = browserViewModel::onInterceptedNetworkRequest,
                             onCandidateDetected = browserViewModel::onCandidateDetected,
+                            onSubtitleDetected = browserViewModel::onSubtitleDetected,
+                            onPageContextDetected = browserViewModel::onPageContextDetected,
                             onDrmDetected = browserViewModel::onDrmDetected,
                             onOpenCapturedSheet = browserViewModel::openCapturedSheet,
                             onDismissCapturedSheet = browserViewModel::dismissCapturedSheet,

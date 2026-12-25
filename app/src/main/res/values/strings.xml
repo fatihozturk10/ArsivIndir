@@ -274,4 +274,26 @@
     <string name="download_filename_label">Dosya Adı</string>
     <string name="download_filename_placeholder">Dosya adını düzenleyin…</string>
     <string name="download_subtitle_toggle_label">Altyazı (SRT / VTT) indir</string>
+
+    <!-- Browser Video Identification, Preview, Dubbing & Quality -->
+    <string name="browser_preview_action">Önizle</string>
+    <string name="browser_preview_title">Canlı Önizleme</string>
+    <string name="browser_preview_loading">Önizleme yükleniyor…</string>
+    <string name="browser_preview_error">Bu akış önizlenemedi; yine de indirmeyi deneyebilirsiniz.</string>
+    <string name="browser_preview_close">Kapat</string>
+    <string name="browser_role_main_video">Ana Video</string>
+    <string name="browser_role_short_trailer">Kısa / Fragman</string>
+    <string name="browser_source_prefix">Kaynak</string>
+    <string name="browser_section_quality">Kalite Seçimi</string>
+    <string name="browser_section_audio_dub">Ses / Dublaj</string>
+    <string name="browser_section_version_tag">Sürüm Etiketi</string>
+    <string name="browser_section_subtitles">Altyazı</string>
+    <string name="browser_quality_best">En İyi</string>
+    <string name="browser_quality_original">Orijinal</string>
+    <string name="browser_quality_audio_only">Yalnızca Ses (M4A)</string>
+    <string name="browser_subtitle_none">Altyazı Yok</string>
+    <string name="browser_subtitle_auto">Otomatik TR/EN</string>
+    <string name="browser_captured_multi_hint">Hangisinin doğru video olduğunu görmek için Önizle’ye dokunun.</string>
+    <string name="cd_preview_video">Videoyu indirirken hangisi olduğunu görmek için önizle</string>
+    <string name="cd_preview_mute">Sesi kapat veya aç</string>
 </resources>

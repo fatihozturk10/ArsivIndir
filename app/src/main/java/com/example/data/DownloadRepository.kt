@@ -6,8 +6,10 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.example.browser.BrowserDownloadSelection
 import com.example.browser.CapturedMediaItem
 import com.example.browser.HlsQualityVariant
+import com.example.browser.MediaContentTag
 import com.example.browser.UnifiedLinkResolver
 import com.example.core.DownloadErrorMapper
 import com.example.core.DownloadErrorType
@@ -98,7 +100,8 @@ class DownloadRepository(
 
     suspend fun enqueueCapturedMedia(
         item: CapturedMediaItem,
-        selectedVariant: HlsQualityVariant?
+        selectedVariant: HlsQualityVariant?,
+        selection: BrowserDownloadSelection = BrowserDownloadSelection()
     ): Result<Long> {
         if (item.isDrmOrBlocked) {
             return Result.failure(
@@ -109,40 +112,136 @@ class DownloadRepository(
         }
         val expectedBytes = selectedVariant?.estimatedSizeBytes?.takeIf { it > 0L }
             ?: item.contentLengthBytes.coerceAtLeast(0L)
-        val preflightError = checkDeviceReadiness(expectedBytes)
+        val preflightError = checkDeviceReadiness(if (selection.audioOnly) 0L else expectedBytes)
         if (preflightError != null) return Result.failure(preflightError)
 
-        val targetUrl = selectedVariant?.streamUrl ?: item.url
+        val chosenAudio = selection.selectedAudioTrackId?.let { id ->
+            item.audioTracks.firstOrNull { it.id == id }
+        } ?: item.audioTracks.firstOrNull { it.isDefault } ?: item.audioTracks.firstOrNull()
+
+        val effectiveTag = when {
+            selection.contentTag != MediaContentTag.AUTO -> selection.contentTag
+            item.detectedTag != MediaContentTag.AUTO -> item.detectedTag
+            else -> MediaContentTag.AUTO
+        }
+
+        val baseTitle = selection.customTitle?.trim()?.takeIf { it.isNotEmpty() } ?: item.title
+        val finalTitle = if (effectiveTag.fileSuffix.isNotBlank() &&
+            !baseTitle.contains(effectiveTag.fileSuffix, ignoreCase = true)
+        ) {
+            "$baseTitle (${effectiveTag.fileSuffix})"
+        } else {
+            baseTitle
+        }
+
+        val mediaType = if (selection.audioOnly) {
+            MediaDownloadType.AUDIO_M4A
+        } else {
+            MediaDownloadType.VIDEO_MP4
+        }
+
+        // If user selected a specific audio/dubbing track on a multi-audio HLS/DASH master,
+        // download from the master URL with an explicit height + language format selector so yt-dlp+FFmpeg muxes both!
+        val hasMultiAudioMaster = !item.format.isDirectFile && item.audioTracks.isNotEmpty()
+        val targetUrl = when {
+            selection.audioOnly && !chosenAudio?.streamUrl.isNullOrBlank() -> chosenAudio!!.streamUrl!!
+            hasMultiAudioMaster -> item.url
+            selectedVariant != null -> selectedVariant.streamUrl
+            else -> item.url
+        }
+
+        val formatSelector = buildBrowserFormatSelector(
+            item = item,
+            selectedVariant = selectedVariant,
+            fallbackMaxHeight = selection.fallbackMaxHeight,
+            chosenAudioLang = chosenAudio?.language,
+            audioOnly = selection.audioOnly,
+            hasMultiAudioMaster = hasMultiAudioMaster
+        )
+
         val qualityLabel = buildString {
-            append(item.format.badge)
-            val res = selectedVariant?.label ?: item.resolutionLabel
-            if (!res.isNullOrBlank()) {
+            if (selection.audioOnly) {
+                append("M4A • Ses")
+            } else {
+                append(item.format.badge)
+                val res = selectedVariant?.label
+                    ?: selection.fallbackMaxHeight?.let { "${it}p" }
+                    ?: item.resolutionLabel
+                if (!res.isNullOrBlank()) {
+                    append(" • ")
+                    append(res)
+                }
+            }
+            if (chosenAudio != null && item.audioTracks.size > 1) {
                 append(" • ")
-                append(res)
+                append(chosenAudio.label)
+            } else if (effectiveTag != MediaContentTag.AUTO) {
+                append(" • ")
+                append(effectiveTag.displayLabel)
+            }
+            if (selection.selectedSubtitleTrack != null || selection.autoSubtitles) {
+                append(" • Altyazı")
             }
         }
 
+        val useDirectHttp = item.format.isDirectFile && !selection.audioOnly
+
         val entity = DownloadEntity(
             sourceUrl = targetUrl,
-            title = item.title,
-            uploader = "Tarayıcı (${item.format.badge})",
+            title = finalTitle,
+            uploader = item.sourceHost.ifBlank { "Tarayıcı (${item.format.badge})" },
+            thumbnailUrl = item.posterUrl,
             durationSeconds = selectedVariant?.durationSeconds?.takeIf { it > 0L } ?: item.durationSeconds,
-            mediaType = MediaDownloadType.VIDEO_MP4.name,
+            mediaType = mediaType.name,
             qualityLabel = qualityLabel,
-            formatSelector = if (item.format.isDirectFile) "" else "best",
+            formatSelector = formatSelector,
             status = DownloadStatus.QUEUED.name,
             userAgent = item.headers.userAgent,
             referer = item.headers.referer,
             origin = item.headers.origin,
             cookie = item.headers.cookie,
-            isDirectHttp = item.format.isDirectFile,
-            totalBytes = expectedBytes
+            isDirectHttp = useDirectHttp,
+            totalBytes = if (selection.audioOnly) 0L else expectedBytes,
+            downloadSubtitles = (selection.autoSubtitles || selection.selectedSubtitleTrack != null) && !selection.audioOnly,
+            externalSubtitleUrl = selection.selectedSubtitleTrack?.url,
+            externalAudioUrl = chosenAudio?.streamUrl
         )
 
         val downloadId = downloadDao.insert(entity)
         val workId = scheduleWorker(downloadId)
         downloadDao.updateWorkId(downloadId, workId)
         return Result.success(downloadId)
+    }
+
+    private fun buildBrowserFormatSelector(
+        item: CapturedMediaItem,
+        selectedVariant: HlsQualityVariant?,
+        fallbackMaxHeight: Int?,
+        chosenAudioLang: String?,
+        audioOnly: Boolean,
+        hasMultiAudioMaster: Boolean
+    ): String {
+        if (audioOnly) {
+            return if (!chosenAudioLang.isNullOrBlank()) {
+                "bestaudio[language^=$chosenAudioLang]/bestaudio/best"
+            } else {
+                "bestaudio/best"
+            }
+        }
+        if (item.format.isDirectFile) return ""
+
+        val targetHeight = selectedVariant?.height?.takeIf { it > 0 } ?: fallbackMaxHeight
+        val lang = chosenAudioLang?.trim()?.takeIf { it.isNotBlank() }
+
+        return when {
+            hasMultiAudioMaster && targetHeight != null && lang != null ->
+                "bestvideo[height<=$targetHeight]+bestaudio[language^=$lang]/bestvideo[height<=$targetHeight]+bestaudio/best[height<=$targetHeight]/best"
+            hasMultiAudioMaster && lang != null ->
+                "bestvideo+bestaudio[language^=$lang]/bestvideo+bestaudio/best"
+            targetHeight != null ->
+                "bestvideo[height<=$targetHeight]+bestaudio/best[height<=$targetHeight]/best"
+            else -> "bestvideo+bestaudio/best"
+        }
     }
 
     suspend fun pauseDownload(item: DownloadEntity) {

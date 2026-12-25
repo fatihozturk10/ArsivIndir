@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URI
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToLong
 
@@ -28,7 +29,10 @@ data class HlsMediaPlaylistStats(
 sealed interface HlsParseResult {
     data class MasterPlaylist(
         val variants: List<HlsQualityVariant>,
-        val durationSeconds: Long = 0L
+        val durationSeconds: Long = 0L,
+        val audioTracks: List<HlsAudioTrack> = emptyList(),
+        val subtitleTracks: List<CapturedSubtitleTrack> = emptyList(),
+        val childManifestUrls: Set<String> = emptySet()
     ) : HlsParseResult
 
     data class MediaPlaylist(
@@ -82,7 +86,6 @@ class HlsPlaylistParser(
         }
 
         // Step 2: Check whether a 512-byte Range peek is needed to detect disguised #EXTM3U / <MPD
-        // or when the server rejected HEAD (405/403)
         val needsPeek = allowBodyPeekForDisguisedPlaylist && (
             headResult == null ||
                 headResult.httpCode !in 200..299 ||
@@ -150,7 +153,6 @@ class HlsPlaylistParser(
 
         when (val parsed = parseMasterPlaylistContent(resolvedBase, text)) {
             is HlsParseResult.MasterPlaylist -> {
-                // Fetch one variant media playlist to sum #EXTINF durations and compute MB/GB for EVERY quality!
                 val sampleVariant = parsed.variants.lastOrNull() ?: parsed.variants.firstOrNull()
                 val sampleStats = if (sampleVariant != null) {
                     val sampleText = fetchManifestText(sampleVariant.streamUrl, headers)
@@ -174,7 +176,7 @@ class HlsPlaylistParser(
                         durationSeconds = duration
                     )
                 }
-                HlsParseResult.MasterPlaylist(
+                parsed.copy(
                     variants = enrichedVariants,
                     durationSeconds = duration
                 )
@@ -191,6 +193,15 @@ class HlsPlaylistParser(
 
             else -> parsed
         }
+    }
+
+    suspend fun parseDashManifest(
+        mpdUrl: String,
+        headers: HttpHeadersBundle = HttpHeadersBundle()
+    ): HlsParseResult = withContext(Dispatchers.IO) {
+        if (SystemChecks.extractValidUrl(mpdUrl) == null) return@withContext HlsParseResult.Unavailable
+        val fetched = fetchManifestText(mpdUrl, headers) ?: return@withContext HlsParseResult.Unavailable
+        parseDashManifestContent(fetched.first, fetched.second)
     }
 
     private fun fetchManifestText(
@@ -249,7 +260,21 @@ class HlsPlaylistParser(
         private val averageBandwidthRegex = Regex("""AVERAGE-BANDWIDTH=(\d+)""", RegexOption.IGNORE_CASE)
         private val resolutionRegex = Regex("""RESOLUTION=(\d+)x(\d+)""", RegexOption.IGNORE_CASE)
         private val nameRegex = Regex("""NAME="([^"]+)"""", RegexOption.IGNORE_CASE)
+        private val typeRegex = Regex("""TYPE=([A-Z-]+)""", RegexOption.IGNORE_CASE)
+        private val groupIdRegex = Regex("""GROUP-ID="([^"]+)"""", RegexOption.IGNORE_CASE)
+        private val audioGroupRefRegex = Regex("""AUDIO="([^"]+)"""", RegexOption.IGNORE_CASE)
+        private val languageRegex = Regex("""LANGUAGE="([^"]+)"""", RegexOption.IGNORE_CASE)
+        private val uriAttrRegex = Regex("""URI="([^"]+)"""", RegexOption.IGNORE_CASE)
+        private val defaultYesRegex = Regex("""DEFAULT=YES""", RegexOption.IGNORE_CASE)
         private val extInfRegex = Regex("""#EXTINF:([0-9]+(?:\.[0-9]+)?)""", RegexOption.IGNORE_CASE)
+        private val isoDurationRegex = Regex("""mediaPresentationDuration="PT(?:(\d+)H)?(?:(\d+)M)?(?:([0-9.]+)S)?"""", RegexOption.IGNORE_CASE)
+        private val dashRepresentationRegex = Regex("""<Representation\b([^>]*)>""", RegexOption.IGNORE_CASE)
+        private val dashAdaptationRegex = Regex("""<AdaptationSet\b([^>]*)>""", RegexOption.IGNORE_CASE)
+        private val xmlAttrHeight = Regex("""height="(\d+)"""", RegexOption.IGNORE_CASE)
+        private val xmlAttrBandwidth = Regex("""bandwidth="(\d+)"""", RegexOption.IGNORE_CASE)
+        private val xmlAttrLang = Regex("""lang="([^"]+)"""", RegexOption.IGNORE_CASE)
+        private val xmlAttrContentType = Regex("""contentType="([^"]+)"""", RegexOption.IGNORE_CASE)
+        private val xmlAttrMimeType = Regex("""mimeType="([^"]+)"""", RegexOption.IGNORE_CASE)
 
         fun defaultHttpClient(): OkHttpClient {
             return OkHttpClient.Builder()
@@ -345,17 +370,66 @@ class HlsPlaylistParser(
                 .toList()
 
             val variants = mutableListOf<HlsQualityVariant>()
+            val audioTracks = mutableListOf<HlsAudioTrack>()
+            val subtitleTracks = mutableListOf<CapturedSubtitleTrack>()
+            val childUrls = LinkedHashSet<String>()
+
             var index = 0
             while (index < lines.size) {
                 val line = lines[index]
+                if (line.startsWith("#EXT-X-MEDIA:", ignoreCase = true)) {
+                    val mediaType = typeRegex.find(line)?.groupValues?.getOrNull(1)?.uppercase(Locale.ROOT)
+                    val groupId = groupIdRegex.find(line)?.groupValues?.getOrNull(1).orEmpty()
+                    val name = nameRegex.find(line)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                    val lang = languageRegex.find(line)?.groupValues?.getOrNull(1)?.trim()?.lowercase(Locale.ROOT)
+                    val rawUri = uriAttrRegex.find(line)?.groupValues?.getOrNull(1)
+                    val resolvedUri = rawUri?.let { resolveRelativeUrl(masterUrl, it) }
+                    if (resolvedUri != null) {
+                        childUrls.add(resolvedUri)
+                    }
+
+                    when (mediaType) {
+                        "AUDIO" -> {
+                            val label = formatAudioTrackLabel(name, lang)
+                            val trackId = "audio_${groupId}_${lang.orEmpty()}_${audioTracks.size}"
+                            audioTracks.add(
+                                HlsAudioTrack(
+                                    id = trackId,
+                                    label = label,
+                                    language = lang,
+                                    groupId = groupId,
+                                    streamUrl = resolvedUri,
+                                    isDefault = defaultYesRegex.containsMatchIn(line)
+                                )
+                            )
+                        }
+                        "SUBTITLES" -> {
+                            if (resolvedUri != null && SystemChecks.extractValidUrl(resolvedUri) != null) {
+                                val label = formatSubtitleTrackLabel(name, lang)
+                                subtitleTracks.add(
+                                    CapturedSubtitleTrack(
+                                        id = MediaSnifferFilter.canonicalizeUrl(resolvedUri),
+                                        label = "$label • HLS",
+                                        language = lang,
+                                        url = resolvedUri,
+                                        format = "vtt"
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    index++
+                    continue
+                }
+
                 if (line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true)) {
-                    // Prefer AVERAGE-BANDWIDTH when present for tighter MB/GB estimation
                     val avgBandwidth = averageBandwidthRegex.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull()
                     val peakBandwidth = bandwidthRegex.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
                     val effectiveBandwidth = avgBandwidth?.takeIf { it > 0L } ?: peakBandwidth
                     val resMatch = resolutionRegex.find(line)
                     val height = resMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
                     val explicitName = nameRegex.find(line)?.groupValues?.getOrNull(1)
+                    val audioGroupRef = audioGroupRefRegex.find(line)?.groupValues?.getOrNull(1)
 
                     var uriLineIndex = index + 1
                     while (uriLineIndex < lines.size && lines[uriLineIndex].startsWith("#")) {
@@ -366,6 +440,7 @@ class HlsPlaylistParser(
                         val rawVariantUri = lines[uriLineIndex]
                         val resolvedUrl = resolveRelativeUrl(masterUrl, rawVariantUri)
                         if (resolvedUrl != null && SystemChecks.extractValidUrl(resolvedUrl) != null) {
+                            childUrls.add(resolvedUrl)
                             val normalizedHeight = normalizeBucket(height)
                             val label = when {
                                 normalizedHeight > 0 -> "${normalizedHeight}p"
@@ -379,7 +454,8 @@ class HlsPlaylistParser(
                                     label = label,
                                     height = normalizedHeight,
                                     bandwidthBps = effectiveBandwidth,
-                                    streamUrl = resolvedUrl
+                                    streamUrl = resolvedUrl,
+                                    audioGroupId = audioGroupRef
                                 )
                             )
                         }
@@ -390,7 +466,7 @@ class HlsPlaylistParser(
                 index++
             }
 
-            val deduplicated = variants
+            val deduplicatedVariants = variants
                 .groupBy { if (it.height > 0) "h_${it.height}" else MediaSnifferFilter.canonicalizeUrl(it.streamUrl) }
                 .values
                 .map { group -> group.maxBy { it.bandwidthBps } }
@@ -399,11 +475,134 @@ class HlsPlaylistParser(
                         .thenByDescending { it.bandwidthBps }
                 )
 
-            return if (deduplicated.isNotEmpty()) {
-                HlsParseResult.MasterPlaylist(deduplicated)
+            val deduplicatedAudio = audioTracks
+                .distinctBy { "${it.label.lowercase(Locale.ROOT)}|${it.language.orEmpty()}" }
+            val deduplicatedSubtitles = subtitleTracks.distinctBy { it.id }
+
+            return if (deduplicatedVariants.isNotEmpty()) {
+                HlsParseResult.MasterPlaylist(
+                    variants = deduplicatedVariants,
+                    audioTracks = deduplicatedAudio,
+                    subtitleTracks = deduplicatedSubtitles,
+                    childManifestUrls = childUrls
+                )
             } else {
                 val stats = parseMediaPlaylistStats(masterUrl, content)
                 HlsParseResult.MediaPlaylist(durationSeconds = stats.totalDurationSeconds)
+            }
+        }
+
+        fun parseDashManifestContent(
+            mpdUrl: String,
+            content: String
+        ): HlsParseResult {
+            if (content.isBlank() || !content.contains("<MPD", ignoreCase = true)) {
+                return HlsParseResult.Unavailable
+            }
+            if (MediaSnifferFilter.containsDrmMarkersInManifest(content)) {
+                return HlsParseResult.DrmProtected(MediaSnifferFilter.DRM_WARNING_MESSAGE)
+            }
+
+            val durationSec = parseIsoDurationSeconds(content)
+            val variants = mutableListOf<HlsQualityVariant>()
+            dashRepresentationRegex.findAll(content).forEach { match ->
+                val attrs = match.groupValues[1]
+                val rawHeight = xmlAttrHeight.find(attrs)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                val bandwidth = xmlAttrBandwidth.find(attrs)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                val mime = xmlAttrMimeType.find(attrs)?.groupValues?.getOrNull(1).orEmpty()
+                if (rawHeight > 0 && !mime.startsWith("audio/", ignoreCase = true)) {
+                    val normalizedHeight = normalizeBucket(rawHeight)
+                    variants.add(
+                        HlsQualityVariant(
+                            id = "dash_${normalizedHeight}_$bandwidth",
+                            label = "${normalizedHeight}p",
+                            height = normalizedHeight,
+                            bandwidthBps = bandwidth,
+                            streamUrl = mpdUrl,
+                            estimatedSizeBytes = estimateHlsBytes(bandwidth, durationSec),
+                            durationSeconds = durationSec
+                        )
+                    )
+                }
+            }
+
+            val audioTracks = mutableListOf<HlsAudioTrack>()
+            dashAdaptationRegex.findAll(content).forEach { match ->
+                val attrs = match.groupValues[1]
+                val cType = xmlAttrContentType.find(attrs)?.groupValues?.getOrNull(1).orEmpty()
+                val mime = xmlAttrMimeType.find(attrs)?.groupValues?.getOrNull(1).orEmpty()
+                if (cType.equals("audio", ignoreCase = true) || mime.startsWith("audio/", ignoreCase = true)) {
+                    val lang = xmlAttrLang.find(attrs)?.groupValues?.getOrNull(1)?.trim()?.lowercase(Locale.ROOT)
+                    if (!lang.isNullOrBlank()) {
+                        audioTracks.add(
+                            HlsAudioTrack(
+                                id = "dash_audio_${lang}_${audioTracks.size}",
+                                label = formatAudioTrackLabel("", lang),
+                                language = lang,
+                                isDefault = audioTracks.isEmpty()
+                            )
+                        )
+                    }
+                }
+            }
+
+            val dedupVariants = variants
+                .groupBy { it.height }
+                .values
+                .map { group -> group.maxBy { it.bandwidthBps } }
+                .sortedByDescending { it.height }
+
+            val dedupAudio = audioTracks.distinctBy { it.language.orEmpty() }
+
+            return if (dedupVariants.isNotEmpty()) {
+                HlsParseResult.MasterPlaylist(
+                    variants = dedupVariants,
+                    durationSeconds = durationSec,
+                    audioTracks = dedupAudio
+                )
+            } else {
+                HlsParseResult.MediaPlaylist(durationSeconds = durationSec)
+            }
+        }
+
+        private fun parseIsoDurationSeconds(xml: String): Long {
+            val match = isoDurationRegex.find(xml) ?: return 0L
+            val h = match.groupValues.getOrNull(1)?.toLongOrNull() ?: 0L
+            val m = match.groupValues.getOrNull(2)?.toLongOrNull() ?: 0L
+            val s = match.groupValues.getOrNull(3)?.toDoubleOrNull()?.roundToLong() ?: 0L
+            return (h * 3600L + m * 60L + s).coerceAtLeast(0L)
+        }
+
+        private fun formatAudioTrackLabel(rawName: String, lang: String?): String {
+            val cleanName = rawName.trim()
+            val normalizedLang = lang?.lowercase(Locale.ROOT)?.substringBefore('-')
+            return when {
+                normalizedLang == "tr" || cleanName.contains("türk", ignoreCase = true) ||
+                    cleanName.contains("turk", ignoreCase = true) -> {
+                    if (cleanName.contains("dublaj", ignoreCase = true)) cleanName else "Türkçe (Dublaj)"
+                }
+                normalizedLang == "en" || cleanName.equals("english", ignoreCase = true) -> "İngilizce (Orijinal)"
+                cleanName.isNotBlank() -> cleanName
+                normalizedLang == "de" -> "Almanca"
+                normalizedLang == "fr" -> "Fransızca"
+                normalizedLang == "es" -> "İspanyolca"
+                normalizedLang == "ja" -> "Japonca"
+                normalizedLang == "ko" -> "Korece"
+                !lang.isNullOrBlank() -> lang.uppercase(Locale.ROOT)
+                else -> "Varsayılan Ses"
+            }
+        }
+
+        private fun formatSubtitleTrackLabel(rawName: String, lang: String?): String {
+            val cleanName = rawName.trim()
+            val normalizedLang = lang?.lowercase(Locale.ROOT)?.substringBefore('-')
+            return when {
+                normalizedLang == "tr" || cleanName.contains("türk", ignoreCase = true) ||
+                    cleanName.contains("turk", ignoreCase = true) -> "Türkçe Altyazı"
+                normalizedLang == "en" || cleanName.equals("english", ignoreCase = true) -> "İngilizce Altyazı"
+                cleanName.isNotBlank() -> cleanName
+                !lang.isNullOrBlank() -> "${lang.uppercase(Locale.ROOT)} Altyazı"
+                else -> "Altyazı"
             }
         }
 

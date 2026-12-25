@@ -412,6 +412,145 @@ object MediaSnifferFilter {
             ?.takeIf { it.isNotBlank() }
     }
 
+    fun detectSubtitleCandidate(
+        rawUrl: String?,
+        contentType: String? = null,
+        explicitLabel: String? = null,
+        explicitLang: String? = null
+    ): CapturedSubtitleTrack? {
+        val url = rawUrl?.trim().orEmpty()
+        if (!url.startsWith("http://", ignoreCase = true) &&
+            !url.startsWith("https://", ignoreCase = true)
+        ) {
+            return null
+        }
+        val uri = runCatching { URI(url) }.getOrNull() ?: return null
+        val path = uri.path?.lowercase(Locale.ROOT).orEmpty()
+        val ext = extractPathExtension(path)
+        val mime = normalizeMime(contentType)
+
+        val format = when {
+            ext == "srt" || mime == "application/x-subrip" || mime == "text/srt" -> "srt"
+            ext == "vtt" || mime == "text/vtt" -> "vtt"
+            else -> return null
+        }
+
+        val combined = listOfNotNull(explicitLang, explicitLabel, path, uri.rawQuery)
+            .joinToString(" ")
+            .lowercase(Locale.ROOT)
+
+        val inferredLang = explicitLang?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
+            ?: when {
+                Regex("""(^|[^a-z])(tr|tur|turkish|turkce|türkçe)([^a-z]|$)""").containsMatchIn(combined) -> "tr"
+                Regex("""(^|[^a-z])(en|eng|english|ingilizce)([^a-z]|$)""").containsMatchIn(combined) -> "en"
+                Regex("""(^|[^a-z])(de|ger|deu|german|almanca)([^a-z]|$)""").containsMatchIn(combined) -> "de"
+                Regex("""(^|[^a-z])(fr|fre|fra|french|fransizca)([^a-z]|$)""").containsMatchIn(combined) -> "fr"
+                Regex("""(^|[^a-z])(es|spa|spanish|ispanyolca)([^a-z]|$)""").containsMatchIn(combined) -> "es"
+                Regex("""(^|[^a-z])(ar|ara|arabic|arapca)([^a-z]|$)""").containsMatchIn(combined) -> "ar"
+                else -> null
+            }
+
+        val cleanExplicit = explicitLabel?.trim()?.takeIf { it.length >= 2 }
+        val friendlyLabel = cleanExplicit ?: when (inferredLang) {
+            "tr" -> "Türkçe Altyazı"
+            "en" -> "İngilizce Altyazı"
+            "de" -> "Almanca Altyazı"
+            "fr" -> "Fransızca Altyazı"
+            "es" -> "İspanyolca Altyazı"
+            "ar" -> "Arapça Altyazı"
+            else -> {
+                val slug = uri.path?.substringAfterLast('/')?.substringBeforeLast('.')
+                    ?.takeIf { it.length in 2..28 }
+                if (slug != null) "Altyazı ($slug)" else "Altyazı"
+            }
+        }
+
+        return CapturedSubtitleTrack(
+            id = canonicalizeUrl(url),
+            label = "$friendlyLabel • ${format.uppercase(Locale.ROOT)}",
+            language = inferredLang,
+            url = url,
+            format = format
+        )
+    }
+
+    fun extractSourceHost(url: String): String {
+        val host = runCatching { URI(url).host.orEmpty() }.getOrDefault("")
+        return host.removePrefix("www.").removePrefix("m.")
+    }
+
+    fun extractSourceHint(url: String, pageContext: String? = null): String? {
+        val cleanContext = pageContext?.trim()?.takeIf { it.length in 2..48 }
+        val uri = runCatching { URI(url) }.getOrNull()
+        val segments = uri?.path
+            ?.split('/')
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
+
+        val lastName = segments.lastOrNull()?.substringBeforeLast('.')
+            ?.takeIf { seg ->
+                seg.length in 2..36 &&
+                    !seg.equals("master", ignoreCase = true) &&
+                    !seg.equals("index", ignoreCase = true) &&
+                    !seg.equals("playlist", ignoreCase = true) &&
+                    !seg.equals("manifest", ignoreCase = true) &&
+                    !seg.matches(Regex("^[a-f0-9-]{20,}$", RegexOption.IGNORE_CASE))
+            }
+
+        return when {
+            cleanContext != null && lastName != null &&
+                !cleanContext.contains(lastName, ignoreCase = true) -> "$cleanContext • $lastName"
+            cleanContext != null -> cleanContext
+            lastName != null -> lastName
+            else -> segments.dropLast(1).lastOrNull()?.takeIf { it.length in 2..24 }
+        }
+    }
+
+    fun inferContentTag(
+        url: String,
+        contextText: String? = null,
+        audioTracks: List<HlsAudioTrack> = emptyList(),
+        subtitleTracks: List<CapturedSubtitleTrack> = emptyList()
+    ): MediaContentTag {
+        val hasTrAudio = audioTracks.any { track ->
+            val l = (track.language.orEmpty() + " " + track.label).lowercase(Locale.ROOT)
+            l.contains("tr") || l.contains("türk") || l.contains("turk") || l.contains("dublaj")
+        }
+        val hasNonTrAudio = audioTracks.any { track ->
+            val l = (track.language.orEmpty() + " " + track.label).lowercase(Locale.ROOT)
+            l.isNotBlank() && !l.contains("tr") && !l.contains("türk") && !l.contains("turk")
+        }
+        if (audioTracks.size >= 2 && hasTrAudio && hasNonTrAudio) {
+            return MediaContentTag.DUAL_AUDIO
+        }
+        if (hasTrAudio) {
+            return MediaContentTag.TR_DUBLAJ
+        }
+
+        val combined = listOfNotNull(url, contextText).joinToString(" ").lowercase(Locale.ROOT)
+        val isDub = combined.contains("dublaj") ||
+            combined.contains("tr-dub") ||
+            combined.contains("tr_dub") ||
+            combined.contains("trdub") ||
+            combined.contains("turkce-dub") ||
+            combined.contains("türkçe dub")
+        val isSub = combined.contains("altyazi") ||
+            combined.contains("altyazı") ||
+            combined.contains("tr-sub") ||
+            combined.contains("tr_sub") ||
+            combined.contains("trsub") ||
+            subtitleTracks.isNotEmpty()
+
+        return when {
+            isDub && isSub -> MediaContentTag.DUAL_AUDIO
+            isDub -> MediaContentTag.TR_DUBLAJ
+            isSub -> MediaContentTag.TR_ALTYAZI
+            combined.contains("orijinal") || combined.contains("original") -> MediaContentTag.ORIGINAL
+            else -> MediaContentTag.AUTO
+        }
+    }
+
     private fun extractPathExtension(path: String): String? {
         val lastSegment = path.substringAfterLast('/')
         val dotIndex = lastSegment.lastIndexOf('.')

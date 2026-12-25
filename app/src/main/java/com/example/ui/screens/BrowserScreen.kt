@@ -96,6 +96,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.browser.BrowserAdBlocker
+import com.example.browser.BrowserDownloadSelection
 import com.example.browser.BrowserUiState
 import com.example.browser.CapturedMediaItem
 import com.example.browser.HttpHeadersBundle
@@ -145,12 +146,14 @@ fun BrowserScreen(
     onPageProgressChanged: (tabId: String, progress: Int) -> Unit,
     onPageFinished: (tabId: String, url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
     onInterceptedRequest: (tabId: String, request: WebResourceRequest, fallbackUserAgent: String, fallbackPageUrl: String?) -> Unit,
-    onCandidateDetected: (tabId: String, url: String, mimeType: String?, resolution: String?, headers: HttpHeadersBundle) -> Unit,
+    onCandidateDetected: (tabId: String, url: String, mimeType: String?, resolution: String?, headers: HttpHeadersBundle, posterHint: String?, durationHintSec: Long, contextHint: String?) -> Unit,
+    onSubtitleDetected: (tabId: String, url: String, lang: String?, label: String?) -> Unit,
+    onPageContextDetected: (tabId: String, posterUrl: String?, contextHint: String?) -> Unit,
     onDrmDetected: (tabId: String, reason: String?) -> Unit,
     onOpenCapturedSheet: () -> Unit,
     onDismissCapturedSheet: () -> Unit,
     onSelectVariant: (mediaId: String, variantId: String) -> Unit,
-    onDownloadCapturedItem: (item: CapturedMediaItem, customTitle: String?) -> Unit,
+    onDownloadCapturedItem: (item: CapturedMediaItem, selection: BrowserDownloadSelection) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
@@ -164,6 +167,8 @@ fun BrowserScreen(
     val latestOnPageFinished by rememberUpdatedState(onPageFinished)
     val latestOnInterceptedRequest by rememberUpdatedState(onInterceptedRequest)
     val latestOnCandidateDetected by rememberUpdatedState(onCandidateDetected)
+    val latestOnSubtitleDetected by rememberUpdatedState(onSubtitleDetected)
+    val latestOnPageContextDetected by rememberUpdatedState(onPageContextDetected)
     val latestOnDrmDetected by rememberUpdatedState(onDrmDetected)
 
     LaunchedEffect(uiState.adBlockerEnabled) {
@@ -232,6 +237,19 @@ fun BrowserScreen(
             val jsBridge = object {
                 @JavascriptInterface
                 fun onMediaFound(url: String?, mime: String?, width: Int, height: Int) {
+                    onMediaFoundDetailed(url, mime, width, height, "", 0, "")
+                }
+
+                @JavascriptInterface
+                fun onMediaFoundDetailed(
+                    url: String?,
+                    mime: String?,
+                    width: Int,
+                    height: Int,
+                    posterUrl: String?,
+                    durationSec: Int,
+                    contextHint: String?
+                ) {
                     if (url.isNullOrBlank()) return
                     val res = if (height > 0) "${height}p" else null
                     val exactCookie = runCatching {
@@ -247,7 +265,30 @@ fun BrowserScreen(
                             userAgent = ua,
                             referer = referer,
                             cookie = exactCookie
-                        )
+                        ),
+                        posterUrl?.takeIf { it.isNotBlank() },
+                        durationSec.toLong().coerceAtLeast(0L),
+                        contextHint?.takeIf { it.isNotBlank() }
+                    )
+                }
+
+                @JavascriptInterface
+                fun onSubtitleFound(url: String?, lang: String?, label: String?) {
+                    if (url.isNullOrBlank()) return
+                    latestOnSubtitleDetected(
+                        tabId,
+                        url,
+                        lang?.takeIf { it.isNotBlank() },
+                        label?.takeIf { it.isNotBlank() }
+                    )
+                }
+
+                @JavascriptInterface
+                fun onPageContext(posterUrl: String?, contextHint: String?) {
+                    latestOnPageContextDetected(
+                        tabId,
+                        posterUrl?.takeIf { it.isNotBlank() },
+                        contextHint?.takeIf { it.isNotBlank() }
                     )
                 }
 
@@ -351,7 +392,10 @@ fun BrowserScreen(
                                 userAgent = ua,
                                 referer = referer,
                                 cookie = exactCookie
-                            )
+                            ),
+                            null,
+                            0L,
+                            null
                         )
                     }
                 }
@@ -485,6 +529,7 @@ fun BrowserScreen(
         if (uiState.isSheetVisible) {
             CapturedMediaBottomSheet(
                 items = uiState.capturedMedia,
+                pageSubtitles = uiState.capturedSubtitles,
                 selectedVariants = uiState.selectedVariantByMediaId,
                 drmWarningMessage = uiState.drmWarningMessage,
                 animationsEnabled = animationsEnabled,

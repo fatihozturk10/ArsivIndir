@@ -33,6 +33,17 @@ enum class CapturedMediaFormat(
     VIDEO(badge = "VIDEO", extension = "mp4", isDirectFile = true)
 }
 
+enum class MediaContentTag(
+    val displayLabel: String,
+    val fileSuffix: String
+) {
+    AUTO(displayLabel = "Otomatik", fileSuffix = ""),
+    TR_DUBLAJ(displayLabel = "Türkçe Dublaj", fileSuffix = "Türkçe Dublaj"),
+    TR_ALTYAZI(displayLabel = "Türkçe Altyazılı", fileSuffix = "Türkçe Altyazılı"),
+    DUAL_AUDIO(displayLabel = "Çift Ses", fileSuffix = "Çift Ses"),
+    ORIGINAL(displayLabel = "Orijinal", fileSuffix = "Orijinal")
+}
+
 data class HlsQualityVariant(
     val id: String,
     val label: String,
@@ -40,7 +51,36 @@ data class HlsQualityVariant(
     val bandwidthBps: Long,
     val streamUrl: String,
     val estimatedSizeBytes: Long = 0L,
-    val durationSeconds: Long = 0L
+    val durationSeconds: Long = 0L,
+    val audioGroupId: String? = null
+)
+
+data class HlsAudioTrack(
+    val id: String,
+    val label: String,
+    val language: String? = null,
+    val groupId: String = "",
+    val streamUrl: String? = null,
+    val isDefault: Boolean = false
+)
+
+data class CapturedSubtitleTrack(
+    val id: String,
+    val label: String,
+    val language: String? = null,
+    val url: String,
+    val format: String = "vtt"
+)
+
+data class BrowserDownloadSelection(
+    val customTitle: String? = null,
+    val selectedVariantId: String? = null,
+    val fallbackMaxHeight: Int? = null,
+    val audioOnly: Boolean = false,
+    val selectedAudioTrackId: String? = null,
+    val selectedSubtitleTrack: CapturedSubtitleTrack? = null,
+    val autoSubtitles: Boolean = false,
+    val contentTag: MediaContentTag = MediaContentTag.AUTO
 )
 
 data class CapturedMediaItem(
@@ -55,6 +95,12 @@ data class CapturedMediaItem(
     val durationSeconds: Long = 0L,
     val headers: HttpHeadersBundle = HttpHeadersBundle(),
     val hlsVariants: List<HlsQualityVariant> = emptyList(),
+    val audioTracks: List<HlsAudioTrack> = emptyList(),
+    val subtitleTracks: List<CapturedSubtitleTrack> = emptyList(),
+    val sourceHost: String = "",
+    val sourceHint: String? = null,
+    val posterUrl: String? = null,
+    val detectedTag: MediaContentTag = MediaContentTag.AUTO,
     val isDrmOrBlocked: Boolean = false,
     val drmReason: String? = null,
     val detectedAt: Long = System.currentTimeMillis()
@@ -71,11 +117,14 @@ data class BrowserTab(
     val addressInput: String = BrowserUiState.DEFAULT_HOME_URL,
     val currentUrl: String = BrowserUiState.DEFAULT_HOME_URL,
     val pageTitle: String = "",
+    val pagePosterUrl: String? = null,
+    val pageContextHint: String? = null,
     val isLoading: Boolean = false,
     val loadProgress: Int = 0,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
     val capturedMedia: List<CapturedMediaItem> = emptyList(),
+    val capturedSubtitles: List<CapturedSubtitleTrack> = emptyList(),
     val drmWarningMessage: String? = null,
     val selectedVariantByMediaId: Map<String, String> = emptyMap(),
     val blockedAdsCount: Int = 0
@@ -104,6 +153,7 @@ data class BrowserUiState(
     val canGoBack: Boolean get() = activeTab.canGoBack
     val canGoForward: Boolean get() = activeTab.canGoForward
     val capturedMedia: List<CapturedMediaItem> get() = activeTab.capturedMedia
+    val capturedSubtitles: List<CapturedSubtitleTrack> get() = activeTab.capturedSubtitles
     val drmWarningMessage: String? get() = activeTab.drmWarningMessage
     val selectedVariantByMediaId: Map<String, String> get() = activeTab.selectedVariantByMediaId
     val downloadableCount: Int get() = activeTab.downloadableCount

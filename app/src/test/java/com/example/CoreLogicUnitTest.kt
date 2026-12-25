@@ -7,6 +7,7 @@ import com.example.browser.HlsParseResult
 import com.example.browser.HlsPlaylistParser
 import com.example.browser.HtmlVideoExtractor
 import com.example.browser.HttpHeadersBundle
+import com.example.browser.MediaContentTag
 import com.example.browser.MediaSnifferFilter
 import com.example.browser.SniffDecision
 import com.example.core.DownloadErrorMapper
@@ -393,5 +394,104 @@ class CoreLogicUnitTest {
         assertEquals(SystemChecks.HistoryDateGroup.YESTERDAY, SystemChecks.dateGroupFor(yesterday, now))
         assertEquals(SystemChecks.HistoryDateGroup.THIS_WEEK, SystemChecks.dateGroupFor(fourDaysAgo, now))
         assertEquals(SystemChecks.HistoryDateGroup.OLDER, SystemChecks.dateGroupFor(twoWeeksAgo, now))
+    }
+
+    @Test
+    fun `hls master parser extracts dubbing audio tracks, subtitles, and folds child manifest urls`() {
+        val masterWithAudioAndSubs = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Türkçe",LANGUAGE="tr",DEFAULT=YES,URI="audio/tr.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=NO,URI="audio/en.m3u8"
+            #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Türkçe",LANGUAGE="tr",URI="subs/tr.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080,AUDIO="aud"
+            video/1080.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2100000,RESOLUTION=1280x720,AUDIO="aud"
+            video/720.m3u8
+        """.trimIndent()
+
+        val result = HlsPlaylistParser.parseMasterPlaylistContent(
+            "https://cdn.example.org/movie/master.m3u8",
+            masterWithAudioAndSubs
+        )
+        assertTrue(result is HlsParseResult.MasterPlaylist)
+        val master = result as HlsParseResult.MasterPlaylist
+        assertEquals(2, master.variants.size)
+        assertEquals(2, master.audioTracks.size)
+        assertEquals("Türkçe (Dublaj)", master.audioTracks[0].label)
+        assertEquals("İngilizce (Orijinal)", master.audioTracks[1].label)
+        assertEquals(1, master.subtitleTracks.size)
+        assertEquals("Türkçe Altyazı • HLS", master.subtitleTracks[0].label)
+        // All child manifests (video + audio + subtitle) must be folded so they never appear as duplicate videos
+        assertTrue(master.childManifestUrls.contains("https://cdn.example.org/movie/audio/tr.m3u8"))
+        assertTrue(master.childManifestUrls.contains("https://cdn.example.org/movie/audio/en.m3u8"))
+        assertTrue(master.childManifestUrls.contains("https://cdn.example.org/movie/subs/tr.m3u8"))
+        assertTrue(master.childManifestUrls.contains("https://cdn.example.org/movie/video/1080.m3u8"))
+    }
+
+    @Test
+    fun `dash mpd parser extracts video quality variants, duration, and audio languages`() {
+        val mpd = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <MPD mediaPresentationDuration="PT1H30M0S" xmlns="urn:mpeg:dash:schema:mpd:2011">
+              <Period>
+                <AdaptationSet contentType="video" mimeType="video/mp4">
+                  <Representation id="1" bandwidth="5000000" width="1920" height="1080" />
+                  <Representation id="2" bandwidth="2500000" width="1280" height="720" />
+                  <Representation id="3" bandwidth="1000000" width="854" height="480" />
+                </AdaptationSet>
+                <AdaptationSet contentType="audio" mimeType="audio/mp4" lang="tr" />
+                <AdaptationSet contentType="audio" mimeType="audio/mp4" lang="en" />
+              </Period>
+            </MPD>
+        """.trimIndent()
+
+        val result = HlsPlaylistParser.parseDashManifestContent(
+            "https://cdn.example.org/dash/movie.mpd",
+            mpd
+        )
+        assertTrue(result is HlsParseResult.MasterPlaylist)
+        val dash = result as HlsParseResult.MasterPlaylist
+        assertEquals(5400L, dash.durationSeconds)
+        assertEquals(3, dash.variants.size)
+        assertEquals("1080p", dash.variants[0].label)
+        assertEquals("720p", dash.variants[1].label)
+        assertEquals("480p", dash.variants[2].label)
+        assertEquals(2, dash.audioTracks.size)
+        assertEquals("Türkçe (Dublaj)", dash.audioTracks[0].label)
+        assertEquals("İngilizce (Orijinal)", dash.audioTracks[1].label)
+    }
+
+    @Test
+    fun `sniffer filter detects vtt and srt subtitles and infers dubbing or subtitle version tags`() {
+        val trSub = MediaSnifferFilter.detectSubtitleCandidate(
+            rawUrl = "https://cdn.example.org/subs/movie_turkce.vtt?t=123",
+            contentType = "text/vtt"
+        )
+        assertTrue(trSub != null)
+        assertEquals("tr", trSub?.language)
+        assertEquals("vtt", trSub?.format)
+        assertTrue(trSub!!.label.contains("Türkçe Altyazı"))
+
+        val srtSub = MediaSnifferFilter.detectSubtitleCandidate(
+            rawUrl = "https://cdn.example.org/subs/en_main.srt"
+        )
+        assertEquals("en", srtSub?.language)
+        assertEquals("srt", srtSub?.format)
+
+        assertEquals(
+            MediaContentTag.TR_DUBLAJ,
+            MediaSnifferFilter.inferContentTag("https://cdn.example.org/film-tr-dublaj/master.m3u8")
+        )
+        assertEquals(
+            MediaContentTag.TR_ALTYAZI,
+            MediaSnifferFilter.inferContentTag("https://cdn.example.org/film/master.m3u8", contextText = "Türkçe Altyazılı")
+        )
+        assertEquals(
+            MediaContentTag.DUAL_AUDIO,
+            MediaSnifferFilter.inferContentTag(
+                url = "https://cdn.example.org/film/master.m3u8",
+                contextText = "Dublaj ve Altyazılı"
+            )
+        )
     }
 }

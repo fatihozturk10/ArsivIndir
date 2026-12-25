@@ -54,7 +54,9 @@ data class DownloadEntity(
     val totalBytes: Long = 0L,
     val supportsRange: Boolean = false,
     val downloadSubtitles: Boolean = false,
-    val lastPositionMs: Long = 0L
+    val lastPositionMs: Long = 0L,
+    val externalSubtitleUrl: String? = null,
+    val externalAudioUrl: String? = null
 ) {
     fun downloadStatus(): DownloadStatus =
         runCatching { DownloadStatus.valueOf(status) }.getOrDefault(DownloadStatus.FAILED)

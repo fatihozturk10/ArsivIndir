@@ -9,10 +9,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
 import com.example.R
+import com.example.browser.BrowserDownloadSelection
 import com.example.browser.BrowserTab
 import com.example.browser.BrowserUiState
 import com.example.browser.CapturedMediaItem
+import com.example.browser.CapturedSubtitleTrack
 import com.example.browser.HttpHeadersBundle
+import com.example.browser.MediaContentTag
 import com.example.browser.MediaSnifferFilter
 import com.example.browser.WebViewMediaSniffer
 import com.example.core.DownloadErrorMapper
@@ -71,8 +74,17 @@ class BrowserViewModel(
                 getPageTitle = {
                     _uiState.value.tabs.firstOrNull { it.id == tabId }?.pageTitle.orEmpty()
                 },
-                onMediaUpserted = { item, defaultVariantId ->
-                    upsertCapturedMedia(tabId, item, defaultVariantId)
+                getPagePoster = {
+                    _uiState.value.tabs.firstOrNull { it.id == tabId }?.pagePosterUrl
+                },
+                getPageContextHint = {
+                    _uiState.value.tabs.firstOrNull { it.id == tabId }?.pageContextHint
+                },
+                onMediaUpserted = { item, defaultVariantId, childManifestKeys ->
+                    upsertCapturedMedia(tabId, item, defaultVariantId, childManifestKeys)
+                },
+                onSubtitleCaptured = { subtitleTrack ->
+                    upsertCapturedSubtitle(tabId, subtitleTrack)
                 },
                 onDrmBlocked = { msg ->
                     publishDrmWarning(tabId, msg)
@@ -240,6 +252,9 @@ class BrowserViewModel(
                 canGoBack = canGoBack,
                 canGoForward = canGoForward,
                 capturedMedia = if (navigatedToNewPage) emptyList() else current.capturedMedia,
+                capturedSubtitles = if (navigatedToNewPage) emptyList() else current.capturedSubtitles,
+                pagePosterUrl = if (navigatedToNewPage) null else current.pagePosterUrl,
+                pageContextHint = if (navigatedToNewPage) null else current.pageContextHint,
                 drmWarningMessage = if (navigatedToNewPage) null else current.drmWarningMessage,
                 selectedVariantByMediaId = if (navigatedToNewPage) emptyMap() else current.selectedVariantByMediaId,
                 blockedAdsCount = if (navigatedToNewPage) 0 else current.blockedAdsCount
@@ -297,9 +312,43 @@ class BrowserViewModel(
         rawUrl: String,
         mimeType: String?,
         resolutionHint: String?,
-        headers: HttpHeadersBundle
+        headers: HttpHeadersBundle,
+        posterHint: String? = null,
+        durationHintSec: Long = 0L,
+        contextHint: String? = null
     ) {
-        snifferFor(tabId).onJsMediaCandidate(rawUrl, mimeType, resolutionHint, headers)
+        snifferFor(tabId).onJsMediaCandidate(
+            rawUrl = rawUrl,
+            mimeType = mimeType,
+            resolutionHint = resolutionHint,
+            headers = headers,
+            posterHint = posterHint,
+            durationHintSec = durationHintSec,
+            contextHint = contextHint
+        )
+    }
+
+    fun onSubtitleDetected(tabId: String, rawUrl: String, lang: String?, label: String?) {
+        snifferFor(tabId).onJsSubtitleCandidate(rawUrl, lang, label)
+    }
+
+    fun onPageContextDetected(tabId: String, posterUrl: String?, contextHint: String?) {
+        val cleanPoster = posterUrl?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
+        val cleanHint = contextHint?.trim()?.takeIf { it.length >= 2 }
+        if (cleanPoster == null && cleanHint == null) return
+        updateTab(tabId) { tab ->
+            val updatedMedia = tab.capturedMedia.map { item ->
+                item.copy(
+                    posterUrl = item.posterUrl ?: cleanPoster,
+                    sourceHint = item.sourceHint ?: cleanHint
+                )
+            }
+            tab.copy(
+                pagePosterUrl = cleanPoster ?: tab.pagePosterUrl,
+                pageContextHint = cleanHint ?: tab.pageContextHint,
+                capturedMedia = updatedMedia
+            )
+        }
     }
 
     fun onDrmDetected(tabId: String, reason: String? = null) {
@@ -312,11 +361,29 @@ class BrowserViewModel(
         }
     }
 
-    private fun upsertCapturedMedia(tabId: String, incoming: CapturedMediaItem, defaultVariantId: String?) {
+    private fun upsertCapturedSubtitle(tabId: String, track: CapturedSubtitleTrack) {
         updateTab(tabId) { tab ->
-            val variantCanonicalKeys = incoming.hlsVariants
-                .map { MediaSnifferFilter.canonicalizeUrl(it.streamUrl) }
-                .toSet()
+            if (tab.capturedSubtitles.any { it.id == track.id }) {
+                tab
+            } else {
+                tab.copy(capturedSubtitles = tab.capturedSubtitles + track)
+            }
+        }
+    }
+
+    private fun upsertCapturedMedia(
+        tabId: String,
+        incoming: CapturedMediaItem,
+        defaultVariantId: String?,
+        childManifestKeys: Set<String>
+    ) {
+        updateTab(tabId) { tab ->
+            val keysToRemove = buildSet {
+                addAll(childManifestKeys)
+                incoming.hlsVariants.forEach { add(MediaSnifferFilter.canonicalizeUrl(it.streamUrl)) }
+                incoming.audioTracks.forEach { tr -> tr.streamUrl?.let { add(MediaSnifferFilter.canonicalizeUrl(it)) } }
+                incoming.subtitleTracks.forEach { sub -> add(MediaSnifferFilter.canonicalizeUrl(sub.url)) }
+            }
 
             val existing = tab.capturedMedia.firstOrNull { it.id == incoming.id }
             val merged = if (existing != null) {
@@ -344,23 +411,42 @@ class BrowserViewModel(
                         incoming.hlsVariants
                     } else {
                         existing.hlsVariants
+                    },
+                    audioTracks = if (incoming.audioTracks.isNotEmpty()) {
+                        incoming.audioTracks
+                    } else {
+                        existing.audioTracks
+                    },
+                    subtitleTracks = if (incoming.subtitleTracks.isNotEmpty()) {
+                        incoming.subtitleTracks
+                    } else {
+                        existing.subtitleTracks
+                    },
+                    sourceHost = incoming.sourceHost.ifBlank { existing.sourceHost },
+                    sourceHint = incoming.sourceHint ?: existing.sourceHint,
+                    posterUrl = incoming.posterUrl ?: existing.posterUrl ?: tab.pagePosterUrl,
+                    detectedTag = if (incoming.detectedTag != MediaContentTag.AUTO) {
+                        incoming.detectedTag
+                    } else {
+                        existing.detectedTag
                     }
                 )
             } else {
-                incoming
+                incoming.copy(
+                    posterUrl = incoming.posterUrl ?: tab.pagePosterUrl,
+                    sourceHint = incoming.sourceHint ?: tab.pageContextHint
+                )
             }
 
             val updatedList = tab.capturedMedia
-                .filterNot { it.id == merged.id || it.id in variantCanonicalKeys }
+                .filterNot { it.id == merged.id || it.id in keysToRemove }
                 .let { rest ->
-                    if (merged.hlsVariants.isNotEmpty()) {
-                        listOf(merged) + rest
-                    } else {
-                        (rest + merged).sortedWith(
-                            compareByDescending<CapturedMediaItem> { it.hlsVariants.isNotEmpty() }
-                                .thenByDescending { it.contentLengthBytes }
-                        )
-                    }
+                    (rest + merged).sortedWith(
+                        compareByDescending<CapturedMediaItem> { it.durationSeconds >= 180L }
+                            .thenByDescending { it.hlsVariants.isNotEmpty() }
+                            .thenByDescending { it.durationSeconds }
+                            .thenByDescending { it.contentLengthBytes }
+                    )
                 }
 
             val updatedVariants = if (defaultVariantId != null &&
@@ -395,19 +481,18 @@ class BrowserViewModel(
         }
     }
 
-    fun downloadCapturedItem(item: CapturedMediaItem, customTitle: String? = null) {
+    fun downloadCapturedItem(item: CapturedMediaItem, selection: BrowserDownloadSelection) {
         val tab = _uiState.value.activeTab
-        val selectedVariantId = tab.selectedVariantByMediaId[item.id]
-        val variant = item.hlsVariants.firstOrNull { it.id == selectedVariantId }
+        val effectiveVariantId = selection.selectedVariantId ?: tab.selectedVariantByMediaId[item.id]
+        val variant = item.hlsVariants.firstOrNull { it.id == effectiveVariantId }
             ?: item.hlsVariants.firstOrNull()
-        val finalItem = if (!customTitle.isNullOrBlank()) {
-            item.copy(title = customTitle.trim())
-        } else {
-            item
-        }
 
         viewModelScope.launch {
-            val result = container.downloadRepository.enqueueCapturedMedia(finalItem, variant)
+            val result = container.downloadRepository.enqueueCapturedMedia(
+                item = item,
+                selectedVariant = variant,
+                selection = selection
+            )
             result.fold(
                 onSuccess = {
                     _uiState.update { it.copy(isSheetVisible = false) }

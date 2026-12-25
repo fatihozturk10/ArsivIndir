@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -201,6 +202,15 @@ class DownloadWorker(
                             desiredTitle = record.title,
                             mediaType = mediaType
                         )
+                    }
+                    if (!record.externalSubtitleUrl.isNullOrBlank()) {
+                        withContext(Dispatchers.IO) {
+                            downloadAndExportExternalSubtitle(
+                                subtitleUrl = record.externalSubtitleUrl,
+                                headers = headers,
+                                baseTitle = record.title
+                            )
+                        }
                     }
                     dao.markCompleted(
                         id = downloadId,
@@ -405,6 +415,21 @@ class DownloadWorker(
                     exportSubtitleFiles(tempDir, record.title)
                 }
             }
+            if (!record.externalSubtitleUrl.isNullOrBlank()) {
+                val headersBundle = HttpHeadersBundle(
+                    userAgent = record.userAgent,
+                    referer = record.referer,
+                    origin = record.origin,
+                    cookie = record.cookie
+                )
+                withContext(Dispatchers.IO) {
+                    downloadAndExportExternalSubtitle(
+                        subtitleUrl = record.externalSubtitleUrl,
+                        headers = headersBundle,
+                        baseTitle = record.title
+                    )
+                }
+            }
 
             dao.markCompleted(
                 id = downloadId,
@@ -564,6 +589,54 @@ class DownloadWorker(
             }.onFailure { err ->
                 Log.w(TAG, "Failed exporting subtitle ${subFile.name}", err)
             }
+        }
+    }
+
+    private fun downloadAndExportExternalSubtitle(
+        subtitleUrl: String,
+        headers: HttpHeadersBundle,
+        baseTitle: String
+    ) {
+        if (SystemChecks.extractValidUrl(subtitleUrl) == null) return
+        // Skip HLS subtitle playlists here because yt-dlp --write-subs handles them natively
+        if (subtitleUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)) return
+
+        runCatching {
+            val req = Request.Builder()
+                .url(subtitleUrl)
+                .apply {
+                    SystemChecks.sanitizeHeaderValue(headers.userAgent)?.let { header("User-Agent", it) }
+                    SystemChecks.sanitizeHeaderValue(headers.referer)?.let { header("Referer", it) }
+                    SystemChecks.sanitizeHeaderValue(headers.origin)?.let { header("Origin", it) }
+                    SystemChecks.sanitizeHeaderValue(headers.cookie)?.let { header("Cookie", it) }
+                }
+                .get()
+                .build()
+
+            app.container.httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use
+                val bodyBytes = resp.body?.bytes() ?: return@use
+                if (bodyBytes.isEmpty() || bodyBytes.size > 5 * 1024 * 1024) return@use
+
+                val ext = if (subtitleUrl.substringBefore('?').endsWith(".srt", ignoreCase = true)) {
+                    "srt"
+                } else {
+                    "vtt"
+                }
+                val tempSub = File.createTempFile("arsiv_sub_", ".$ext", applicationContext.cacheDir)
+                try {
+                    tempSub.writeBytes(bodyBytes)
+                    MediaStoreExporter.exportSubtitleToDownloads(
+                        context = applicationContext,
+                        sourceFile = tempSub,
+                        desiredTitle = "${baseTitle}_altyazi"
+                    )
+                } finally {
+                    runCatching { tempSub.delete() }
+                }
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed downloading external subtitle from $subtitleUrl", err)
         }
     }
 
