@@ -1,0 +1,277 @@
+<resources>
+    <string name="app_name">Arşivİndir</string>
+    <string name="app_subtitle">Cihaz içi medya arşivi</string>
+
+    <!-- Navigation -->
+    <string name="nav_download">İndir</string>
+    <string name="nav_history">Geçmiş</string>
+    <string name="nav_settings">Ayarlar</string>
+
+    <!-- Download Screen -->
+    <string name="url_input_label">Video veya medya bağlantısı</string>
+    <string name="url_input_placeholder">https://... bağlantısını yapıştırın</string>
+    <string name="action_paste">Yapıştır</string>
+    <string name="action_clear">Temizle</string>
+    <string name="action_analyze">Analiz Et</string>
+    <string name="action_analyzing">Çözümleniyor…</string>
+    <string name="action_start_download">İndirmeyi Başlat</string>
+    <string name="action_cancel">İptal Et</string>
+    <string name="action_retry">Yeniden Dene</string>
+    <string name="tab_video_mp4">Video (MP4)</string>
+    <string name="tab_audio_only">Sadece Ses</string>
+    <string name="section_quality_options">Kalite Seçenekleri</string>
+    <string name="section_audio_format">Ses Biçimi</string>
+    <string name="section_active_downloads">Aktif İndirmeler</string>
+    <string name="audio_m4a_label">M4A • Orijinal Kalite (Önerilen)</string>
+    <string name="audio_m4a_desc">Hızlı kayıt, yüksek uyumluluk ve düşük boyut</string>
+    <string name="audio_mp3_label">MP3 • 192 kbps (FFmpeg)</string>
+    <string name="audio_mp3_desc">Tüm oynatıcılarla evrensel ses uyumluluğu</string>
+    <string name="download_enqueued_snackbar">İndirme arka planda başlatıldı</string>
+    <string name="clipboard_empty_snackbar">Panoda yapıştırılacak bağlantı bulunamadı</string>
+    <string name="shared_link_received">Paylaşılan bağlantı alındı ve analiz ediliyor</string>
+    <string name="empty_home_title">Kendi içeriklerinizi güvenle arşivleyin</string>
+    <string name="empty_home_subtitle">Bir bağlantı yapıştırın veya başka uygulamalardan Paylaş menüsüyle Arşivİndir’i seçin.</string>
+    <string name="notice_public_only">Yalnızca kendi içerikleriniz ve indirilmesine izin verilen herkese açık medyalar içindir. DRM koruması aşılmaz, şifre istenmez.</string>
+
+    <!-- Engine initialization -->
+    <string name="engine_initializing">İndirme motoru hazırlanıyor…</string>
+    <string name="engine_init_failed">Yerel yt-dlp veya FFmpeg motoru başlatılamadı.</string>
+
+    <!-- Status Labels -->
+    <string name="status_queued">Sırada</string>
+    <string name="status_downloading">İndiriliyor</string>
+    <string name="status_processing">Birleştiriliyor / Dönüştürülüyor</string>
+    <string name="status_saving">İndirilenlere Kaydediliyor</string>
+    <string name="status_completed">Tamamlandı</string>
+    <string name="status_failed">Başarısız</string>
+    <string name="status_cancelled">İptal Edildi</string>
+
+    <!-- History Screen -->
+    <string name="history_title">İndirme Geçmişi</string>
+    <string name="history_search_placeholder">Başlık veya kaynağa göre ara…</string>
+    <string name="filter_all">Tümü</string>
+    <string name="filter_video">Video</string>
+    <string name="filter_audio">Ses</string>
+    <string name="filter_active">Aktif</string>
+    <string name="action_open">Aç</string>
+    <string name="action_share">Paylaş</string>
+    <string name="action_delete">Sil</string>
+    <string name="history_empty_title">Henüz indirilmiş medya yok</string>
+    <string name="history_empty_subtitle">Tamamlanan veya devam eden indirmeleriniz burada görünür.</string>
+    <string name="history_filter_empty">Bu filtreyle eşleşen kayıt bulunamadı.</string>
+    <string name="delete_dialog_title">Kaydı sil</string>
+    <string name="delete_dialog_message">Bu öğeyi yalnızca geçmiş listesinden mi yoksa cihazdaki indirilen dosyayla birlikte mi silmek istersiniz?</string>
+    <string name="delete_history_only">Yalnızca Geçmişten</string>
+    <string name="delete_with_file">Dosyayla Birlikte Sil</string>
+    <string name="dialog_dismiss">Vazgeç</string>
+    <string name="file_missing_error">Dosya artık cihazda bulunamıyor (taşınmış veya silinmiş olabilir).</string>
+    <string name="no_app_to_open">Bu medya türünü açabilecek bir uygulama bulunamadı.</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Ayarlar</string>
+    <string name="settings_ytdlp_section">yt-dlp Motoru</string>
+    <string name="settings_ytdlp_version_label">Yüklü Sürüm</string>
+    <string name="settings_ytdlp_channel_label">Güncelleme Kanalı</string>
+    <string name="settings_ytdlp_channel_stable">Kararlı (STABLE)</string>
+    <string name="settings_ytdlp_last_checked">Son Kontrol</string>
+    <string name="settings_ytdlp_never_checked">Henüz kontrol edilmedi</string>
+    <string name="settings_update_ytdlp">yt-dlp’yi Güncelle</string>
+    <string name="settings_updating_ytdlp">Güncelleniyor…</string>
+    <string name="settings_update_success">yt-dlp başarıyla güncellendi.</string>
+    <string name="settings_update_already_latest">yt-dlp zaten en güncel sürümde.</string>
+    <string name="settings_update_failed">yt-dlp güncellenemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.</string>
+    <string name="settings_audio_section">Varsayılan Ses Biçimi</string>
+    <string name="settings_storage_section">Kayıt Konumu</string>
+    <string name="settings_storage_path_value">İndirilenler / ArsivIndir (MediaStore)</string>
+    <string name="settings_storage_desc">İndirilen videolar ve sesler sistemin İndirilenler klasörüne ek depolama izni gerektirmeden kaydedilir.</string>
+    <string name="settings_policy_section">Kullanım İlkeleri ve Sınırlar</string>
+    <string name="settings_policy_body">Arşivİndir, kendi içeriklerinizi ve indirilmesine izin verilen herkese açık medyaları cihaz üzerinde kaydetmek için geliştirilmiştir. DRM veya ücretli içerik korumaları aşılmaz ve hiçbir platform için hesap şifresi istenmez.</string>
+
+    <!-- Notification -->
+    <string name="notification_channel_name">Medya İndirmeleri</string>
+    <string name="notification_channel_desc">Arka planda çalışan video ve ses indirme ilerleme bildirimleri</string>
+    <string name="notification_permission_rationale">Uzun indirmelerin ilerlemesini bildirim çubuğunda görebilmek için bildirim izni verin.</string>
+    <string name="action_allow_notifications">İzin Ver</string>
+
+    <!-- Error Messages -->
+    <string name="error_empty_url">Lütfen analiz etmek için bir bağlantı girin.</string>
+    <string name="error_invalid_url">Geçerli bir bağlantı girin (http:// veya https:// ile başlamalıdır).</string>
+    <string name="error_no_internet">İnternet bağlantısı bulunamadı. Bağlantınızı kontrol edip tekrar deneyin.</string>
+    <string name="error_unsupported_site">Bu site veya bağlantı biçimi şu anda desteklenmiyor.</string>
+    <string name="error_storage_full">Cihazda yeterli depolama alanı yok. Yer açıp yeniden deneyin.</string>
+    <string name="error_drm_or_protected">Bu içerik DRM korumalı, ücretli veya oturum gerektiriyor; yalnızca herkese açık ve izinli içerikler indirilebilir.</string>
+    <string name="error_cancelled">İndirme kullanıcı tarafından iptal edildi.</string>
+    <string name="error_unknown">İşlem tamamlanamadı. Bağlantıyı kontrol edip tekrar deneyin.</string>
+
+    <!-- Content Descriptions -->
+    <string name="cd_video_thumbnail">Video küçük resmi</string>
+    <string name="cd_empty_studio">Boş medya arşivi illüstrasyonu</string>
+    <string name="cd_paste_url">Panodan bağlantı yapıştır</string>
+    <string name="cd_clear_url">Bağlantı alanını temizle</string>
+    <string name="cd_open_file">İndirilen dosyayı aç</string>
+    <string name="cd_share_file">İndirilen dosyayı paylaş</string>
+    <string name="cd_delete_record">İndirme kaydını sil</string>
+    <string name="cd_cancel_download">İndirmeyi iptal et</string>
+    <string name="cd_retry_download">İndirmeyi yeniden dene</string>
+
+    <!-- In-App Media Player -->
+    <string name="player_title">Medya Oynatıcı</string>
+    <string name="player_open_external">Harici Uygulamada Aç</string>
+    <string name="player_error_playback">Dosya uygulama içinde oynatılamadı. Harici oynatıcı ile açmayı deneyebilirsiniz.</string>
+    <string name="cd_player_back">Geri dön</string>
+    <string name="cd_play_in_app">Uygulama içinde oynat</string>
+    <string name="cd_player_play">Oynat</string>
+    <string name="cd_player_pause">Duraklat</string>
+    <string name="cd_player_rewind_10">10 saniye geri sar</string>
+    <string name="cd_player_forward_10">10 saniye ileri sar</string>
+    <string name="cd_player_speed">Oynatma hızını değiştir</string>
+
+    <!-- Night Studio Additions -->
+    <string name="action_download_short">İndir</string>
+    <string name="snackbar_record_deleted">Kayıt silindi</string>
+    <string name="action_undo">Geri al</string>
+    <string name="swipe_delete_hint">Silmek için sola kaydırın</string>
+
+    <!-- In-App Browser & Video Sniffer -->
+    <string name="nav_browser">Tarayıcı</string>
+    <string name="browser_address_placeholder">Site adresi veya arama yazın…</string>
+    <string name="browser_captured_sheet_title">Yakalanan Videolar</string>
+    <string name="browser_drm_warning">Bu medya korumalı olduğu için indirilemez</string>
+    <string name="browser_no_media_yet">Bu sayfada henüz indirilebilir video yakalanmadı. Videoyu oynatmayı deneyin.</string>
+    <string name="browser_stream_merge_mp4">HLS/DASH • MP4 birleştirme</string>
+    <string name="browser_size_unknown">Boyut tahmin ediliyor</string>
+    <string name="browser_start_title">Uygulama İçi Tarayıcı</string>
+    <string name="browser_start_subtitle">Herhangi bir web sayfasına gidin; oynatılan MP4, WebM, HLS ve DASH videoları otomatik yakalanıp sağ alttaki butonda listelenir.</string>
+    <string name="cd_browser_back">Tarayıcıda geri git</string>
+    <string name="cd_browser_forward">Tarayıcıda ileri git</string>
+    <string name="cd_browser_reload">Sayfayı yenile</string>
+    <string name="cd_browser_stop">Yüklemeyi durdur</string>
+    <string name="cd_browser_captured_fab">Yakalanan videoları aç</string>
+
+    <!-- 3-Tab Download Manager & Pause/Resume -->
+    <string name="history_tab_in_progress">Devam Edenler</string>
+    <string name="history_tab_completed">Tamamlananlar</string>
+    <string name="history_tab_failed">Hatalılar</string>
+    <string name="status_paused">Duraklatıldı</string>
+    <string name="status_paused_network">Bağlantı bekleniyor — otomatik devam edecek</string>
+    <string name="action_pause">Duraklat</string>
+    <string name="action_resume">Devam Et</string>
+    <string name="cd_pause_download">İndirmeyi duraklat</string>
+    <string name="cd_resume_download">İndirmeye devam et</string>
+    <string name="history_empty_in_progress">Şu anda devam eden veya duraklatılan indirme yok.</string>
+    <string name="history_empty_completed">Henüz tamamlanmış indirme yok.</string>
+    <string name="history_empty_failed">Hatalı veya iptal edilmiş indirme yok.</string>
+
+    <!-- Storage & Size Telemetry -->
+    <string name="history_total_archived_label">Arşiv Boyutu</string>
+    <string name="history_completed_files_label">dosya</string>
+    <string name="browser_size_calculating">Boyut hesaplanıyor…</string>
+    <string name="browser_stream_estimated_hint">Tahmini boyut</string>
+    <string name="engine_ready_badge">Motor Hazır</string>
+
+    <!-- Browser Power-Ups -->
+    <string name="browser_tabs_title">Açık Sekmeler</string>
+    <string name="browser_new_tab">Yeni Sekme Aç</string>
+    <string name="cd_browser_close_tab">Sekmeyi kapat</string>
+    <string name="browser_bookmarks_title">Yer İmleri</string>
+    <string name="browser_bookmarks_empty">Henüz yer imi eklemediniz. Adres çubuğundaki yıldız simgesine dokunarak favori sitelerinizi kaydedebilirsiniz.</string>
+    <string name="browser_bookmark_added">Yer imlerine eklendi</string>
+    <string name="browser_bookmark_removed">Yer imlerinden kaldırıldı</string>
+    <string name="browser_adblock_on">Reklam ve pop-up engelleyici açıldı</string>
+    <string name="browser_adblock_off">Reklam ve pop-up engelleyici kapatıldı</string>
+    <string name="cd_browser_bookmark">Sayfayı yer imlerine ekle veya çıkar</string>
+    <string name="cd_browser_bookmarks_list">Yer imleri listesini aç</string>
+    <string name="cd_browser_adblock">Reklam ve pop-up engelleyiciyi aç/kapat</string>
+    <string name="cd_browser_tabs">Sekmeleri yönet</string>
+
+    <!-- Smart Download Flow -->
+    <string name="filename_input_placeholder">Dosya adını düzenleyin…</string>
+    <string name="subtitle_download_label">Altyazı İndir (TR / EN • SRT)</string>
+    <string name="clipboard_detected_title">Panoda bağlantı algılandı</string>
+    <string name="clipboard_analyze_now">Analiz Et</string>
+    <string name="cd_dismiss_clipboard">Pano önerisini kapat</string>
+    <string name="settings_smart_section">Akıllı Özellikler</string>
+    <string name="settings_auto_clipboard_label">Panodaki linki otomatik algıla</string>
+    <string name="settings_auto_clipboard_desc">Uygulamaya döndüğünüzde panodaki video linkini tek dokunuşla analiz önerisi olarak gösterir.</string>
+    <string name="settings_adblock_label">Tarayıcı reklam ve pop-up engelleyici</string>
+    <string name="settings_adblock_desc">Uygulama içi tarayıcıda reklam ağlarını, izleyicileri ve pop-up yönlendirmelerini engeller.</string>
+
+    <!-- Pro Media Player -->
+    <string name="player_background_audio">Arka Planda Çal</string>
+    <string name="player_pip_mode">Pencere İçinde Pencere (PiP)</string>
+    <string name="player_fullscreen">Tam Ekran</string>
+    <string name="player_exit_fullscreen">Tam Ekrandan Çık</string>
+    <string name="player_brightness">Parlaklık</string>
+    <string name="player_volume">Ses</string>
+    <string name="player_gesture_hint">Sol: Parlaklık • Sağ: Ses • Çift dokun: ±10 sn</string>
+    <string name="player_volume_boost">Ses Yükseltici</string>
+    <string name="player_volume_boost_normal" formatted="false">Normal (%100)</string>
+    <string name="player_resumed_from">Kaldığı yerden devam: %1$s</string>
+    <string name="player_restart_beginning">Baştan</string>
+    <string name="history_resume_badge">Kaldığı yer: %1$s</string>
+
+    <!-- Storage Analyzer & Bulk Cleanup -->
+    <string name="storage_cleanup_title">Depolama Analizi ve Temizlik</string>
+    <string name="storage_cleanup_open_action">Depolamayı Yönet ve Temizle</string>
+    <string name="storage_cleanup_total_used">Arşivde Kullanılan</string>
+    <string name="storage_cleanup_device_free">Cihazda Boş Alan</string>
+    <string name="storage_cleanup_video_label">Video</string>
+    <string name="storage_cleanup_audio_label">Ses</string>
+    <string name="storage_cleanup_sort_largest">En Büyük</string>
+    <string name="storage_cleanup_sort_oldest">En Eski</string>
+    <string name="storage_cleanup_filter_video">Videolar</string>
+    <string name="storage_cleanup_filter_audio">Sesler</string>
+    <string name="storage_cleanup_select_all">Tümünü Seç</string>
+    <string name="storage_cleanup_clear_selection">Seçimi Temizle</string>
+    <string name="storage_cleanup_select_top5">En Büyük 5’i Seç</string>
+    <string name="storage_cleanup_delete_cta">Seçilenleri Sil (%1$d • %2$s)</string>
+    <string name="storage_cleanup_delete_cta_empty">Silmek için dosya seçin</string>
+    <string name="storage_cleanup_confirm_title">Toplu silmeyi onayla</string>
+    <string name="storage_cleanup_confirm_message">Seçilen %1$d dosya (%2$s) hem geçmişten hem de cihazınızdan kalıcı olarak silinecek. Devam etmek istiyor musunuz?</string>
+    <string name="storage_cleanup_confirm_button">Kalıcı Olarak Sil</string>
+    <string name="storage_cleanup_deleted_snackbar">%1$d dosya silindi • %2$s yer açıldı</string>
+    <string name="storage_cleanup_empty">Temizlenecek tamamlanmış medya dosyası bulunmuyor.</string>
+
+    <!-- Cinematic Archive Redesign Strings -->
+    <string name="home_prompt_subtitle">Bugün arşivine ne ekliyorsun?</string>
+    <string name="compliance_notice_inline">Yalnızca kendi veya izinli içerikler, DRM aşılmaz.</string>
+    <string name="action_paste_short">Yapıştır</string>
+    <string name="action_paste_done">Yapıştırıldı</string>
+    <string name="action_analyze_now">Analiz Et</string>
+    <string name="action_reopen_result">Analiz sonucunu aç</string>
+    <string name="chip_subtitle_label">Altyazı</string>
+    <string name="section_recent_archived">Son Arşivlenenler</string>
+    <string name="section_active_downloads_title">Aktif İndirmeler</string>
+    <string name="empty_home_archive_title">Henüz arşivlenmiş medya yok</string>
+    <string name="empty_home_archive_desc">Yukarıya geçerli bir video veya ses bağlantısı yapıştırıp analiz edin.</string>
+    <string name="state_offline_title">İnternet bağlantısı yok</string>
+    <string name="state_offline_desc">Bağlantınızı kontrol edip tekrar deneyin. Kayıtlı arşivlerinizi çevrimdışı izleyebilirsiniz.</string>
+    <string name="state_storage_low_title">Depolama alanı kritik seviyede</string>
+    <string name="state_storage_low_desc">Yeni indirme için yer açmanız gerekiyor. Geçmişten toplu temizlik yapabilirsiniz.</string>
+    <string name="state_permission_denied_title">Bildirim izni kapalı</string>
+    <string name="state_permission_denied_desc">Arka plan indirme ilerlemesini görmek için bildirim iznine izin verin.</string>
+    <string name="action_open_settings">İzin Ver</string>
+    <string name="error_invalid_url_solution">Geçerli bir bağlantı girin (https:// ile başlamalı). Paylaş menüsünden bağlantıyı kopyalayıp Yapıştır butonunu kullanabilirsiniz.</string>
+    <string name="analysis_sheet_title">Analiz Sonucu</string>
+    <string name="analysis_quality_section">Kalite ve Boyut</string>
+    <string name="analysis_audio_section">Ses Formatı</string>
+    <string name="history_tab_all">Tümü</string>
+    <string name="history_empty_all">Arşivinizde henüz kayıtlı indirme yok.</string>
+    <string name="history_group_today">Bugün</string>
+    <string name="history_group_yesterday">Dün</string>
+    <string name="history_group_this_week">Bu Hafta</string>
+    <string name="history_group_older">Daha Eski</string>
+    <string name="action_share_short">Paylaş</string>
+    <string name="settings_quality_section">Varsayılan Kalite</string>
+    <string name="settings_video_quality_label">Varsayılan video kalitesi</string>
+    <string name="settings_video_quality_desc">Analiz edildiğinde tercih edilecek en yakın çözünürlüğü otomatik seçer.</string>
+    <string name="settings_preferences_section">Bildirimler ve Erişilebilirlik</string>
+    <string name="settings_notifications_label">İndirme bildirimleri</string>
+    <string name="settings_notifications_desc">İndirme ilerlemesini ve tamamlanma uyarılarını bildirim çubuğunda gösterir.</string>
+    <string name="settings_notifications_denied_hint">Sistem bildirim izni kapalı; açmak için dokunun.</string>
+    <string name="settings_reduce_motion_label">Hareketi azalt</string>
+    <string name="settings_reduce_motion_desc">Kayma, yaylanma ve sallanma yerine kısa ve sakin solma geçişleri kullanır.</string>
+    <string name="download_filename_label">Dosya Adı</string>
+    <string name="download_filename_placeholder">Dosya adını düzenleyin…</string>
+    <string name="download_subtitle_toggle_label">Altyazı (SRT / VTT) indir</string>
+</resources>
